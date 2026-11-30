@@ -49,7 +49,8 @@ module Fusuma
         INPUT_EVENT_FORMAT = "qqSSl"
         # struct uinput_setup: input_id (4 x u16), name[80], ff_effects_max
         UINPUT_SETUP_FORMAT = "SSSS a80 L"
-        # struct uinput_abs_setup: code (u16), padding, input_absinfo (6 x s32)
+        # struct uinput_abs_setup: code (u16), padding, input_absinfo
+        # (value, minimum, maximum, fuzz, flat, resolution; 6 x s32)
         UINPUT_ABS_SETUP_FORMAT = "S x2 llllll"
 
         MAX_X = 3000
@@ -168,7 +169,7 @@ module Fusuma
         end
 
         def setup_abs(code, max, resolution)
-          @io.ioctl(UI_ABS_SETUP, [code, 0, max, 0, 0, resolution].pack(UINPUT_ABS_SETUP_FORMAT))
+          @io.ioctl(UI_ABS_SETUP, [code, 0, 0, max, 0, 0, resolution].pack(UINPUT_ABS_SETUP_FORMAT))
         end
 
         def update_tool_buttons
