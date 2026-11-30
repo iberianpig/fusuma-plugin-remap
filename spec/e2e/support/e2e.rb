@@ -4,6 +4,7 @@ require "json"
 require "rbconfig"
 require "timeout"
 require "tmpdir"
+require "revdev"
 require_relative "../../helpers/fake_uinput_touchpad"
 
 module Fusuma
@@ -135,8 +136,11 @@ module Fusuma
           result
         end
 
-        def virtual_touchpad_paths(count)
+        # @param remapper [RemapperProcess] whose log explains a timeout
+        def virtual_touchpad_paths(count, remapper)
           FakeUinputTouchpad.wait_for_event_paths(VIRTUAL_NAME, count: count)
+        rescue RuntimeError => e
+          raise e, e.message + failure_context(remapper)
         end
 
         def fake_touchpad(name, **options)

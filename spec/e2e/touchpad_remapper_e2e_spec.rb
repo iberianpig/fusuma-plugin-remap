@@ -22,7 +22,7 @@ RSpec.describe "TouchpadRemapper E2E", :e2e do
   it "turns one-finger motion into finger scrolling while scroll mode is on" do
     source = fake_touchpad("fusuma-e2e-touchpad")
     remapper = start_remapper([source], patterns: [source.name])
-    recorder = record(virtual_touchpad_paths(1).first)
+    recorder = record(virtual_touchpad_paths(1, remapper).first)
 
     remapper.scroll(true)
     source.swipe(from: center, by: swipe_by)
@@ -34,7 +34,7 @@ RSpec.describe "TouchpadRemapper E2E", :e2e do
   it "forwards one-finger motion as pointer motion while scroll mode is off" do
     source = fake_touchpad("fusuma-e2e-touchpad")
     remapper = start_remapper([source], patterns: [source.name])
-    recorder = record(virtual_touchpad_paths(1).first)
+    recorder = record(virtual_touchpad_paths(1, remapper).first)
 
     remapper.scroll(true)
     remapper.scroll(false)
@@ -49,7 +49,7 @@ RSpec.describe "TouchpadRemapper E2E", :e2e do
     holder = Revdev::EventDevice.new(source.path)
     holder.grab
     remapper = start_remapper([source], patterns: [source.name])
-    recorder = record(virtual_touchpad_paths(1).first)
+    recorder = record(virtual_touchpad_paths(1, remapper).first)
 
     wait_until { remapper.log.include?("Failed to grab touchpad") }
     holder.ungrab
@@ -68,7 +68,7 @@ RSpec.describe "TouchpadRemapper E2E", :e2e do
   it "recreates the virtual touchpad when the touchpad reconnects" do
     source = fake_touchpad("fusuma-e2e-touchpad")
     remapper = start_remapper([source], patterns: [source.name])
-    virtual_touchpad_paths(1)
+    virtual_touchpad_paths(1, remapper)
 
     source.destroy
     wait_until { remapper.log.include?("Waiting for touchpad to reconnect") }
@@ -77,7 +77,7 @@ RSpec.describe "TouchpadRemapper E2E", :e2e do
     reconnected = fake_touchpad("fusuma-e2e-touchpad")
     # DeviceSelector polls every 3 seconds
     wait_until(timeout: 15) { remapper.log.include?("Touchpad reconnected") }
-    recorder = record(virtual_touchpad_paths(1).first)
+    recorder = record(virtual_touchpad_paths(1, remapper).first)
 
     reconnected.swipe(from: center, by: swipe_by)
 
@@ -92,7 +92,7 @@ RSpec.describe "TouchpadRemapper E2E", :e2e do
 
     # The order of the event nodes need not follow the order of the sources,
     # so record both and swipe on each source in turn
-    recorders = virtual_touchpad_paths(2).map { |path| record(path) }
+    recorders = virtual_touchpad_paths(2, remapper).map { |path| record(path) }
     remapper.scroll(true)
 
     first.swipe(from: center, by: swipe_by)
