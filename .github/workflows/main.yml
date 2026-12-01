@@ -7,6 +7,11 @@ on:
 
   pull_request:
 
+env:
+  # ruinput 0.1.1 passes mismatched pointer types, which newer gcc rejects by
+  # default. Build it with that error turned back into a warning.
+  BUNDLE_BUILD__RUINPUT: "--with-cflags='-O2 -Wno-error=incompatible-pointer-types'"
+
 jobs:
   build:
     runs-on: ubuntu-latest
