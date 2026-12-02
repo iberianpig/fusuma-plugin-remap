@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "revdev"
-require "fusuma/device"
 
 module Fusuma
   module Plugin
@@ -31,6 +30,13 @@ module Fusuma
         # @param wait [Boolean] if true, wait until device is found (polling loop)
         # @return [Array<Revdev::EventDevice>]
         def select(wait: false)
+          # Required here, not at the top of the file. Loading fusuma/device
+          # makes fusuma discover and require its plugins, this gem's included,
+          # and keyboard_remapper.rb reads DeviceSelector::VIRTUAL_KEYBOARD_NAME
+          # as it loads. Requiring it at the top would run that discovery while
+          # this class is still undefined.
+          require "fusuma/device"
+
           loop do
             Fusuma::Device.reset # reset cache to get the latest device information
             devices = find_devices

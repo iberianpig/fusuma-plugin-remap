@@ -21,11 +21,6 @@ config = JSON.parse(ARGV.fetch(0))
 Fusuma::MultiLogger.filepath = config.fetch("log")
 Fusuma::MultiLogger.instance.debug_mode = true
 
-# Load fusuma's plugin base first, as exe/fusuma-touchpad-remap does. Requiring
-# touchpad_remapper first makes fusuma discover the plugins while
-# device_selector.rb is still loading, and keyboard_remapper.rb then reads
-# DeviceSelector before it is defined.
-require "fusuma/plugin/inputs/input"
 require "fusuma/plugin/remap/touchpad_remapper"
 
 channel = Fusuma::Plugin::Remap::ScrollChannel.instance
