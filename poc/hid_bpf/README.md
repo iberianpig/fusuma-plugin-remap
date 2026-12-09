@@ -34,5 +34,6 @@ from both evdev devices after sending D immediately after F1. It exits
 with a nonzero status if an assertion fails. A pending-macro ordering
 mechanism is outside this measurement.
 
-The development container has no `/dev/uhid`. The Actions job runs the
-runtime checks when its kernel exposes UHID and HID-BPF.
+Clang 18 compiled the BPF object in the development container. The
+container has no `/dev/uhid`. The Actions job builds the PoC and records
+the reason in its summary if the runner kernel cannot run it.

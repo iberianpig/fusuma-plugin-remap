@@ -49,6 +49,7 @@ jobs:
           curl -fsSLO "$base/$archive.sha256sum"
           sha256sum -c "$archive.sha256sum"
           tar -xzf "$archive"
+          chmod +x bpftool
           sudo ./bpftool btf dump file /sys/kernel/btf/vmlinux format raw > vmlinux.btf.txt
           if ! grep -Fq "STRUCT 'hid_bpf_ops'" vmlinux.btf.txt; then
             echo "Runtime skipped on $kernel: struct hid_bpf_ops is absent from vmlinux BTF." | tee -a "$GITHUB_STEP_SUMMARY"
