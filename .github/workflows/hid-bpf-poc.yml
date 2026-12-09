@@ -65,6 +65,7 @@ jobs:
             make -C "$RUNNER_TEMP/libbpf/src" install PREFIX="$prefix" LIBDIR="$prefix/lib"
             echo "CPPFLAGS=-I$prefix/include" >> "$GITHUB_ENV"
             echo "LD_LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
+            echo "LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
             echo "PKG_CONFIG_PATH=$prefix/lib/pkgconfig" >> "$GITHUB_ENV"
           fi
       - name: Build Spinel
