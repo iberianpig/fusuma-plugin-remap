@@ -1,0 +1,92 @@
+name: HID-BPF remap PoC
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [hid-bpf-poc]
+    paths: ["poc/hid_bpf/**"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  hid-remap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SPINEL_SHA: b3feda01f806bea481c7a245b81a057154a9a26f
+      MELOCORE_SHA: 7653be46d582f41e82708bfaae725a013719f95b
+      BPFTOOL_VERSION: v7.8.1
+      LIBBPF_VERSION: v1.5.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libbpf-dev libelf-dev zlib1g-dev
+      - name: Check UHID and kernel BTF
+        id: kernel
+        run: |
+          kernel=$(uname -r)
+          echo "Runner kernel: $kernel"
+          sudo modprobe uhid || echo "modprobe uhid failed; checking /dev/uhid"
+          if [[ ! -c /dev/uhid ]]; then
+            echo "Runtime skipped on $kernel: /dev/uhid is unavailable." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ ! -r /sys/kernel/btf/vmlinux ]]; then
+            echo "Runtime skipped on $kernel: vmlinux BTF is unavailable." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cd "$RUNNER_TEMP"
+          archive="bpftool-$BPFTOOL_VERSION-amd64.tar.gz"
+          base="https://github.com/libbpf/bpftool/releases/download/$BPFTOOL_VERSION"
+          curl -fsSLO "$base/$archive"
+          curl -fsSLO "$base/$archive.sha256sum"
+          sha256sum -c "$archive.sha256sum"
+          tar -xzf "$archive"
+          sudo ./bpftool btf dump file /sys/kernel/btf/vmlinux format raw > vmlinux.btf.txt
+          if ! grep -Fq "STRUCT 'hid_bpf_ops'" vmlinux.btf.txt; then
+            echo "Runtime skipped on $kernel: struct hid_bpf_ops is absent from vmlinux BTF." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
+      - name: Build libbpf if needed
+        run: |
+          if ! pkg-config --atleast-version=1.5 libbpf; then
+            git clone --depth 1 --branch "$LIBBPF_VERSION" https://github.com/libbpf/libbpf.git "$RUNNER_TEMP/libbpf"
+            make -C "$RUNNER_TEMP/libbpf/src" -j2
+            prefix="$RUNNER_TEMP/libbpf-install"
+            make -C "$RUNNER_TEMP/libbpf/src" install PREFIX="$prefix" LIBDIR="$prefix/lib"
+            echo "CPPFLAGS=-I$prefix/include" >> "$GITHUB_ENV"
+            echo "LD_LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
+            echo "PKG_CONFIG_PATH=$prefix/lib/pkgconfig" >> "$GITHUB_ENV"
+          fi
+      - name: Build Spinel
+        run: |
+          git init "$RUNNER_TEMP/spinel"
+          git -C "$RUNNER_TEMP/spinel" fetch --depth 1 https://github.com/matz/spinel.git "$SPINEL_SHA"
+          git -C "$RUNNER_TEMP/spinel" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/spinel" deps
+          make -C "$RUNNER_TEMP/spinel" -j2
+          echo "$RUNNER_TEMP/spinel/bin" >> "$GITHUB_PATH"
+      - name: Compile BPF and PoC
+        working-directory: poc/hid_bpf
+        run: |
+          pkg-config --modversion libbpf
+          git init "$RUNNER_TEMP/melocore"
+          git -C "$RUNNER_TEMP/melocore" fetch --depth 1 https://github.com/udzura/melocore.git "$MELOCORE_SHA"
+          git -C "$RUNNER_TEMP/melocore" checkout --detach FETCH_HEAD
+          (cd "$RUNNER_TEMP/melocore" && spin build)
+          make generate CLANG=/usr/bin/clang MELOCORE="$RUNNER_TEMP/melocore/build/bin/melocore"
+          spin build
+      - name: Run HID-BPF checks
+        if: steps.kernel.outputs.available == 'true'
+        working-directory: poc/hid_bpf
+        run: |
+          sudo env LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" timeout 30s ./build/bin/hid_remap_poc | tee result.txt
+          cat result.txt >> "$GITHUB_STEP_SUMMARY"

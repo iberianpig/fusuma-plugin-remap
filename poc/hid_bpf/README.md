@@ -1,0 +1,38 @@
+# HID-BPF key remap proof of concept
+
+The helper attaches one HID-BPF object to a yuuhi USB boot-keyboard stand-in.
+The kernel rewrites A to B or C according to the active layer. It removes F1
+and sends its press and release through a ring buffer. The helper types
+`hi` on a second UHID device. Its descriptor includes a mouse-button report.
+
+## Requirements
+
+Use 64-bit little-endian Linux with `struct hid_bpf_ops` in kernel BTF,
+`/dev/uhid`, evdev, libbpf 1.5 or newer, and root for the runtime check.
+Build with Clang's BPF target, the libbpf headers, and Spinel. The workflow
+pins Spinel to `b3feda01f806bea481c7a245b81a057154a9a26f`. Build it
+with `make deps` followed by `make` and add its `bin` directory to PATH.
+
+## Build and run
+
+From this directory:
+
+```sh
+git clone https://github.com/udzura/melocore.git /tmp/hid-remap-melocore
+git -C /tmp/hid-remap-melocore checkout 7653be46d582f41e82708bfaae725a013719f95b
+(cd /tmp/hid-remap-melocore && spin build)
+make generate MELOCORE=/tmp/hid-remap-melocore/build/bin/melocore
+spin build
+sudo ./build/bin/hid_remap_poc
+```
+
+## Results
+
+The program asserts both remap layers, F1 suppression, and the H/I
+press and release events. It prints the observed order using timestamps
+from both evdev devices after sending D immediately after F1. It exits
+with a nonzero status if an assertion fails. A pending-macro ordering
+mechanism is outside this measurement.
+
+The development container has no `/dev/uhid`. The Actions job runs the
+runtime checks when its kernel exposes UHID and HID-BPF.

@@ -1,0 +1,3 @@
+[dependencies]
+melocore = { git = "https://github.com/udzura/melocore.git", ref = "7653be46d582f41e82708bfaae725a013719f95b" }
+yuuhi = { git = "https://github.com/udzura/yuuhi.git", ref = "v0.1.0" }
