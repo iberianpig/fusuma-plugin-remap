@@ -36,5 +36,8 @@ mechanism is outside this measurement.
 
 Clang 18 compiled the BPF object. `melocore gen` and `spin build` passed
 with libbpf 1.5.0 in the development container. The container has no
-`/dev/uhid`. The Actions job builds the PoC and records the reason in its
-summary if the runner kernel cannot run it.
+`/dev/uhid`.
+
+Both layers and the F1 macro passed on Linux `7.0.0-1020-azure` with
+libbpf 1.6.3. D reached evdev 80 microseconds before the macro's H press
+in that run. See the [Actions log](https://github.com/iberianpig/fusuma-plugin-remap/actions/runs/48357426196).
