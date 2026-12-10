@@ -56,9 +56,9 @@ in that run. See the [Actions log](https://github.com/iberianpig/fusuma-plugin-r
 
 ## HHKB Studio drift
 
-The drift check uses equivalent USB and Bluetooth descriptors for the
-report formats documented in the thumbsense parsers. The deadzone is one
-count on each axis in this test. When both axes are inside the deadzone and
+The drift check uses an equivalent USB descriptor and a public HHKB
+Studio descriptor for the Bluetooth fixture. The deadzone is one count
+on each axis in this test. When both axes are inside the deadzone and
 no buttons are down, the filter zeroes X and Y. Wheel, pan, button reports,
 and Bluetooth keyboard reports keep their data.
 
@@ -71,6 +71,7 @@ use the existing touch logic.
 
 [USB parser](https://github.com/iberianpig/fusuma-plugin-thumbsense/blob/main/lib/fusuma/plugin/inputs/hidraw/hhkb_usb_parser.rb)
 and [Bluetooth parser](https://github.com/iberianpig/fusuma-plugin-thumbsense/blob/main/lib/fusuma/plugin/inputs/hidraw/hhkb_bluetooth_parser.rb).
+[Public HHKB Studio descriptor](https://gist.github.com/ogatatsu/6e1e9970d55975f0cd44fc50bd82d373).
 
 ## Touchpad relay
 
