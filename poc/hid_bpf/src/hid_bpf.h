@@ -18,4 +18,12 @@ struct hid_bpf_ops {
 extern __u8 *hid_bpf_get_data(struct hid_bpf_ctx *ctx, unsigned int offset,
                              unsigned long size) __ksym;
 
+static __always_inline int has_boot_usage(__u64 keys, __u8 usage)
+{
+    // XOR turns matching bytes into zero. Subtracting one sets the high
+    // bit of a zero byte, which was clear before subtraction.
+    __u64 bytes = keys ^ (0x0101010101010101ULL * usage);
+    return ((bytes - 0x0101010101010101ULL) & ~bytes & 0x0000808080808080ULL) != 0;
+}
+
 #endif

@@ -50,10 +50,10 @@ struct {
     __type(value, __u64);
 } deferred SEC(".maps");
 
-/* One entry per slot in the preceding unmodified input report. */
+/* The six usage bytes from the preceding unmodified input report. */
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
-    __uint(max_entries, 6);
+    __uint(max_entries, 1);
     __type(key, __u32);
     __type(value, __u64);
 } previous SEC(".maps");
@@ -69,15 +69,6 @@ struct macro_event {
     __u32 usage;
     __u32 pressed;
 };
-
-static __always_inline int contains(const __u8 *keys, __u8 usage, int length)
-{
-#pragma unroll
-    for (int i = 0; i < 6; i++)
-        if (i < length && keys[i] == usage)
-            return 1;
-    return 0;
-}
 
 static __always_inline int emit_edge(__u64 *pending_sequence, __u64 id, __u32 usage, __u32 pressed)
 {
@@ -116,27 +107,22 @@ int BPF_PROG(remap_input, struct hid_bpf_ctx *hid_ctx, enum hid_report_type type
     if (!data)
         return 0;
 
-    __u8 current[6];
-    __u8 old[6];
-
+    __u64 current = 0;
 #pragma unroll
-    for (__u32 i = 0; i < 6; i++) {
-        current[i] = data[i + 2];
+    for (int i = 0; i < 6; i++) {
+        __u8 usage = data[i + 2];
         /* HID usages 1 through 3 represent keyboard errors. */
-        if (current[i] && current[i] <= 3)
+        if (usage && usage <= 3)
             return 0;
-    }
-
-#pragma unroll
-    for (__u32 i = 0; i < 6; i++) {
-        __u32 slot = i;
-        __u64 *entry = bpf_map_lookup_elem(&previous, &slot);
-        old[i] = entry ? *entry : 0;
-        if (entry)
-            *entry = current[i];
+        current |= (__u64)usage << (i * 8);
     }
 
     __u32 zero = 0;
+    __u64 *entry = bpf_map_lookup_elem(&previous, &zero);
+    if (!entry)
+        return 0;
+    __u64 old = *entry;
+    *entry = current;
     const __u64 *selected = bpf_map_lookup_elem(&active_layer, &zero);
     __u32 layer = selected ? *selected & 0xffff : 0;
     const __u64 *ordering = bpf_map_lookup_elem(&preserve_order, &zero);
@@ -145,19 +131,22 @@ int BPF_PROG(remap_input, struct hid_bpf_ctx *hid_ctx, enum hid_report_type type
     if (!pending_sequence || !completed_sequence)
         return 0;
 
-#pragma unroll
+#pragma clang loop unroll(disable)
     for (int i = 0; i < 6; i++) {
-        if (old[i] && !contains(current, old[i], 6) && !contains(old, old[i], i))
-            release_key(pending_sequence, old[i]);
+        __u8 usage = old >> (i * 8);
+        __u64 earlier = old & ((1ULL << (i * 8)) - 1);
+        if (usage && !has_boot_usage(current, usage) && !has_boot_usage(earlier, usage))
+            release_key(pending_sequence, usage);
     }
 
-#pragma unroll
+#pragma clang loop unroll(disable)
     for (int i = 0; i < 6; i++) {
-        __u32 usage = current[i];
+        __u32 usage = (__u8)(current >> (i * 8));
         if (!usage)
             continue;
 
-        int fresh = !contains(old, usage, 6) && !contains(current, usage, i);
+        __u64 earlier = current & ((1ULL << (i * 8)) - 1);
+        int fresh = !has_boot_usage(old, usage) && !has_boot_usage(earlier, usage);
         const __u64 *macro = bpf_map_lookup_elem(&macros, &usage);
         if (macro) {
             if (fresh)

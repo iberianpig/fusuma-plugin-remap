@@ -14,13 +14,19 @@ struct {
     __type(value, __u64);
 } mouse_keys SEC(".maps");
 
-/* The low byte is the original usage, the next byte its redirected button. */
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
-    __uint(max_entries, 6);
+    __uint(max_entries, 1);
     __type(key, __u32);
     __type(value, __u64);
-} held_keys SEC(".maps");
+} previous_keys SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 256);
+    __type(key, __u32);
+    __type(value, __u64);
+} routed_buttons SEC(".maps");
 
 struct {
     __uint(type, BPF_MAP_TYPE_RINGBUF);
@@ -47,71 +53,52 @@ int BPF_PROG(route_touch_keys, struct hid_bpf_ctx *hid_ctx, enum hid_report_type
     if (!data)
         return 0;
 
-    __u8 keys[6];
-    __u64 before[6];
-#pragma unroll
-    for (__u32 i = 0; i < 6; i++) {
-        keys[i] = data[i + 2];
-        if (keys[i] && keys[i] < 4)
-            return 0;
-    }
-
+    __u64 current = 0;
 #pragma unroll
     for (int i = 0; i < 6; i++) {
-#pragma unroll
-        for (int j = 0; j < 6; j++) {
-            if (j < i && keys[j] == keys[i]) {
-                keys[i] = 0;
-                data[i + 2] = 0;
-            }
-        }
-    }
-
-#pragma unroll
-    for (__u32 i = 0; i < 6; i++) {
-        __u32 slot = i;
-        __u64 *entry = bpf_map_lookup_elem(&held_keys, &slot);
-        before[i] = entry ? *entry : 0;
-        if (!(before[i] >> 8))
-            continue;
-
-        int still_held = 0;
-#pragma unroll
-        for (int j = 0; j < 6; j++)
-            if (keys[j] == (__u8)before[i])
-                still_held = 1;
-        if (!still_held)
-            emit_edge(before[i] >> 8, 0);
+        __u8 usage = data[i + 2];
+        if (usage && usage < 4)
+            return 0;
+        current |= (__u64)usage << (i * 8);
     }
 
     __u32 zero = 0;
-    const __u64 *touching = bpf_map_lookup_elem(&touch_state, &zero);
+    __u64 *previous = bpf_map_lookup_elem(&previous_keys, &zero);
+    if (!previous)
+        return 0;
+    __u64 old = *previous;
+    *previous = current;
 
-#pragma unroll
-    for (__u32 i = 0; i < 6; i++) {
-        __u32 usage = keys[i];
-        __u64 route = usage;
-        int held = 0;
-        if (usage) {
-#pragma unroll
-            for (int j = 0; j < 6; j++) {
-                if (usage == (__u8)before[j]) {
-                    route = before[j];
-                    held = 1;
-                }
-            }
-            if (!held && touching && *touching) {
-                const __u64 *button = bpf_map_lookup_elem(&mouse_keys, &usage);
-                if (button && *button > 0 && *button <= 3 && !emit_edge(*button, 1))
-                    route |= *button << 8;
-            }
-            if (route >> 8)
-                data[i + 2] = 0;
+#pragma clang loop unroll(disable)
+    for (int i = 0; i < 6; i++) {
+        __u32 usage = (__u8)(old >> (i * 8));
+        if (!usage || has_boot_usage(current, usage))
+            continue;
+        __u64 *routed = bpf_map_lookup_elem(&routed_buttons, &usage);
+        if (routed && *routed) {
+            emit_edge(*routed, 0);
+            *routed = 0;
         }
-        __u32 slot = i;
-        __u64 *entry = bpf_map_lookup_elem(&held_keys, &slot);
-        if (entry)
-            *entry = route;
+    }
+
+    const __u64 *touching = bpf_map_lookup_elem(&touch_state, &zero);
+    int use_layer = touching && *touching;
+
+#pragma clang loop unroll(disable)
+    for (int i = 0; i < 6; i++) {
+        __u32 usage = (__u8)(current >> (i * 8));
+        if (!usage)
+            continue;
+        __u64 *routed = bpf_map_lookup_elem(&routed_buttons, &usage);
+        if (!routed)
+            continue;
+        if (!*routed && use_layer && !has_boot_usage(old, usage)) {
+            const __u64 *button = bpf_map_lookup_elem(&mouse_keys, &usage);
+            if (button && *button > 0 && *button <= 3 && !emit_edge(*button, 1))
+                *routed = *button;
+        }
+        if (*routed)
+            data[i + 2] = 0;
     }
     return 0;
 }

@@ -90,7 +90,9 @@ jobs:
         if: steps.kernel.outputs.available == 'true'
         working-directory: poc/hid_bpf
         run: |
+          status=0
           for program in hhkb_drift_poc touch_relay_poc hid_remap_poc; do
-            sudo env LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" timeout 30s "./build/bin/$program"
-          done | tee result.txt
-          cat result.txt >> "$GITHUB_STEP_SUMMARY"
+            sudo env LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" timeout 30s "./build/bin/$program" 2>&1 |
+              tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          done
+          exit "$status"
