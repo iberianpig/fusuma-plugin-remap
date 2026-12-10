@@ -25,6 +25,7 @@ make generate MELOCORE=/tmp/hid-remap-melocore/build/bin/melocore
 spin build
 sudo ./build/bin/hid_remap_poc
 sudo ./build/bin/hhkb_drift_poc
+sudo modprobe hid_multitouch
 sudo ./build/bin/touch_relay_poc
 ```
 

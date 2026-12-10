@@ -74,7 +74,7 @@ jobs:
           git -C "$RUNNER_TEMP/spinel" fetch --depth 1 https://github.com/matz/spinel.git "$SPINEL_SHA"
           git -C "$RUNNER_TEMP/spinel" checkout --detach FETCH_HEAD
           make -C "$RUNNER_TEMP/spinel" deps
-          make -C "$RUNNER_TEMP/spinel" -j2
+          make -C "$RUNNER_TEMP/spinel" -j"$(nproc)" SQLITE3_AVAILABLE=no
           echo "$RUNNER_TEMP/spinel/bin" >> "$GITHUB_PATH"
       - name: Compile BPF and PoC
         working-directory: poc/hid_bpf
@@ -90,6 +90,7 @@ jobs:
         if: steps.kernel.outputs.available == 'true'
         working-directory: poc/hid_bpf
         run: |
+          sudo modprobe hid_multitouch || echo "hid_multitouch module unavailable; using the bound HID driver"
           status=0
           for program in hhkb_drift_poc touch_relay_poc hid_remap_poc; do
             sudo env LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" timeout 30s "./build/bin/$program" 2>&1 |

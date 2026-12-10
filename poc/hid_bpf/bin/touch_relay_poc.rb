@@ -25,6 +25,13 @@ module TouchRelayPoc
     [touching, 0, 50, 0, 60, 0, touching, 1, 90, 0, 100, 0, touching * 2].pack("C*")
   end
 
+  def self.send_touch(pad, raw, report)
+    pad.input(report)
+    raise "touchpad HID report changed" unless HidPoc.raw_report(raw) == report
+  rescue SystemCallError => error
+    raise "touchpad hidraw: #{error.message}"
+  end
+
   def self.relay(events, keyboard_map, expected)
     latency_us = -1
     count = events.poll(timeout_ms: 1000) do |bytes|
@@ -51,11 +58,9 @@ module TouchRelayPoc
 
   def self.check(pad, pad_bpf, keyboard, keys_bpf, output, pad_raw, key_evdev, mouse_evdev)
     touch_on = touch_report(1)
-    pad.input(touch_on)
-    raise "touch report changed" unless HidPoc.raw_report(pad_raw) == touch_on
+    send_touch(pad, pad_raw, touch_on)
     relay(pad_bpf.maps.edges, keys_bpf.maps.touch_state, 1)
-    pad.input(touch_on)
-    raise "repeated touch report changed" unless HidPoc.raw_report(pad_raw) == touch_on
+    send_touch(pad, pad_raw, touch_on)
     duplicates = pad_bpf.maps.edges.poll(timeout_ms: 20) { |_bytes| }
     raise "duplicate touch edge" unless duplicates == 0
 
@@ -63,8 +68,7 @@ module TouchRelayPoc
     click(keys_bpf.maps.mouse_edges, output, mouse_evdev, 1)
 
     touch_off = touch_report(0)
-    pad.input(touch_off)
-    raise "release report changed" unless HidPoc.raw_report(pad_raw) == touch_off
+    send_touch(pad, pad_raw, touch_off)
     relay(pad_bpf.maps.edges, keys_bpf.maps.touch_state, 0)
     HidPoc.source_key(keyboard, 0)
     click(keys_bpf.maps.mouse_edges, output, mouse_evdev, 0)
@@ -84,6 +88,8 @@ module TouchRelayPoc
   end
 
   def self.with_devices(pad, keyboard, output)
+    driver = File.basename(File.readlink("#{pad.sysfs_path}/driver"))
+    puts "TOUCHPAD driver #{driver}"
     Touchpad.run(hid_id: pad.hid_id) do |pad_bpf|
       TouchKeys.open do |keys_bpf|
         keys_bpf.load!(hid_id: keyboard.hid_id)
