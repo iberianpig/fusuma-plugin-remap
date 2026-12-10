@@ -31,10 +31,17 @@ sudo ./build/bin/touch_relay_poc
 ## Results
 
 The program asserts both remap layers, F1 suppression, and the H/I
-press and release events. It prints the observed order using timestamps
-from both evdev devices after sending D immediately after F1. It exits
-with a nonzero status if an assertion fails. A pending-macro ordering
-mechanism is outside this measurement.
+press and release events. It sends D immediately after F1 twice, with
+ordering disabled for the baseline and enabled for the second trial.
+During a macro, new ordinary key presses go through the ring buffer.
+The helper emits the macro and deferred edges in that order. Their
+releases stay on the output device even after the helper clears pending.
+The evdev check asserts that D follows I's release and reports D's
+send-to-evdev time in both trials and the difference.
+
+The sequenced test sends D before the helper drains the ring and clears
+pending. Handling the handoff under concurrent input, ring overflow, and
+modifier routing requires further work for a remap daemon.
 
 Clang 18 compiled the BPF object. `melocore gen` and `spin build` passed
 with libbpf 1.5.0 in the development container. The container has no

@@ -1,4 +1,5 @@
 require_relative "../generated/remap"
+require_relative "../lib/hid_poc"
 require "yuuhi"
 
 module HidRemapPoc
@@ -14,82 +15,102 @@ module HidRemapPoc
   KEY_H = 35
   KEY_I = 23
 
-  KEYBOARD_HEADER = [0x05, 0x01, 0x09, 0x06, 0xa1, 0x01].pack("C*")
-  KEYBOARD_FIELDS = [
-    0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01,
-    0x75, 0x01, 0x95, 0x08, 0x81, 0x02, # Modifier bits
-    0x75, 0x08, 0x95, 0x01, 0x81, 0x01, # Reserved byte
-    0x19, 0x00, 0x29, 0x65, 0x15, 0x00, 0x25, 0x65,
-    0x75, 0x08, 0x95, 0x06, 0x81, 0x00, # Six key usages
-    0xc0
-  ].pack("C*")
-  MOUSE = [
-    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x02, # Report ID 2
-    0x09, 0x01, 0xa1, 0x00,
-    0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01,
-    0x75, 0x01, 0x95, 0x03, 0x81, 0x02, # Three mouse buttons
-    0x75, 0x05, 0x95, 0x01, 0x81, 0x01, # Padding
-    0xc0, 0xc0
-  ].pack("C*")
-  SOURCE = KEYBOARD_HEADER + KEYBOARD_FIELDS
-  OUTPUT = KEYBOARD_HEADER + [0x85, 0x01].pack("C*") + KEYBOARD_FIELDS + MOUSE
+  class KeyboardOutput
+    def initialize(device)
+      @device = device
+      @held = []
+    end
 
-  def self.keyboard_event_path(sysfs_path)
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 3
-    loop do
-      Dir.glob("#{sysfs_path}/input/input*/event*").each do |entry|
-        bits = File.read("#{File.dirname(entry)}/capabilities/key").split.last
-        # A keyboard supports KEY_H, bit 35 in the bitmap.
-        next if !bits || bits.size < 9 || (bits[-9, 1].to_i(16) & 8) == 0
-        path = "/dev/input/#{File.basename(entry)}"
-        return path if File.exist?(path)
+    def edge(usage, pressed)
+      if pressed == 1
+        @held << usage
+      else
+        index = @held.index(usage)
+        raise "output release without press for usage #{usage}" if index.nil?
+        @held.delete_at(index)
       end
-      raise "no keyboard evdev node for #{sysfs_path}" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
-      sleep 0.01
+      report = [1, 0, 0] + @held.uniq
+      raise "output exceeds the six-key report" if report.size > 9
+      report << 0 while report.size < 9
+      @device.input(report.pack("C*"))
     end
   end
 
-  def self.key_event(io, expected_code, expected_value)
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 3
-    loop do
-      remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      raise "timed out waiting for evdev key #{expected_code}" if remaining <= 0 || !IO.select([io], nil, nil, remaining)
-      # Linux input_event on 64-bit little-endian systems.
-      seconds, micros, type, code, value = io.sysread(24).unpack("q<q<S<S<l<")
-      raise "evdev dropped events" if type == 0 && code == 3
-      next unless type == 1
-      unless code == expected_code && value == expected_value
-        raise "expected evdev key #{expected_code}/#{expected_value}, got #{code}/#{value}"
-      end
-      return seconds * 1_000_000 + micros
+  def self.replay(output, edge)
+    id, usage, pressed = edge
+    if id == 0
+      output.edge(usage, pressed)
+    elsif pressed == 1
+      output.edge(H, 1)
+      output.edge(H, 0)
+      output.edge(I, 1)
+      output.edge(I, 0)
     end
   end
 
-  def self.source_key(device, usage)
-    device.input([0, 0, usage, 0, 0, 0, 0, 0].pack("C*"))
-  end
-
-  def self.tap_output(device, usage)
-    device.input([1, 0, 0, usage, 0, 0, 0, 0, 0].pack("C*"))
-    device.input([1, 0, 0, 0, 0, 0, 0, 0, 0].pack("C*"))
-  end
-
-  def self.play_macro(events, output)
-    edge = 1
-    while edge >= 0
+  def self.play_macro(events, output, ordered)
+    expected = [[1, F1, 1], [1, F1, 0]]
+    expected << [0, D, 1] if ordered
+    seen = 0
+    while seen < expected.size
       count = events.poll(timeout_ms: 1000) do |bytes|
-        id, usage, pressed = bytes.unpack("Q<L<L<")
-        unless bytes.bytesize == 16 && id == 1 && usage == F1 && pressed == edge
-          raise "unexpected macro record #{[id, usage, pressed].inspect}"
+        edge = bytes.unpack("Q<L<L<")
+        unless bytes.bytesize == 16 && expected[seen] == edge
+          raise "unexpected macro or deferred edge #{edge.inspect}"
         end
-        if pressed == 1
-          tap_output(output, H)
-          tap_output(output, I)
-        end
-        edge -= 1
+        replay(output, edge)
+        seen += 1
       end
-      raise "timed out waiting for macro edge #{edge}" if count == 0
+      raise "timed out waiting for macro or deferred edge #{seen}" if count == 0
     end
+  end
+
+  def self.release_deferred(events, output)
+    count = events.poll(timeout_ms: 1000) do |bytes|
+      edge = bytes.unpack("Q<L<L<")
+      unless bytes.bytesize == 16 && edge == [0, D, 0]
+        raise "unexpected deferred release"
+      end
+      replay(output, edge)
+    end
+    raise "expected one deferred release, got #{count}" unless count == 1
+  end
+
+  def self.measure(source, output, source_events, output_events, bpf, ordered)
+    bpf.maps.preserve_order[0] = ordered ? 1 : 0
+    HidPoc.source_key(source, F1)
+    HidPoc.source_key(source, F1)
+    HidPoc.source_key(source, 0)
+    sent_d = Process.clock_gettime(Process::CLOCK_REALTIME, :microsecond)
+    HidPoc.source_key(source, D)
+    play_macro(bpf.maps.events, output, ordered)
+
+    if ordered
+      raise "macro did not set pending" unless bpf.maps.pending[0] == 1
+      bpf.maps.pending[0] = 0
+    end
+    HidPoc.source_key(source, 0)
+    release_deferred(bpf.maps.events, output) if ordered
+
+    h_press = HidPoc.key_event(output_events, KEY_H, 1)
+    HidPoc.key_event(output_events, KEY_H, 0)
+    HidPoc.key_event(output_events, KEY_I, 1)
+    i_release = HidPoc.key_event(output_events, KEY_I, 0)
+    d_events = ordered ? output_events : source_events
+    d_press = HidPoc.key_event(d_events, KEY_D, 1)
+    HidPoc.key_event(d_events, KEY_D, 0)
+    # A subsequent legitimate source event exposes a leaked F1 or deferred D.
+    HidPoc.source_key(source, A)
+    HidPoc.source_key(source, 0)
+    HidPoc.key_event(source_events, KEY_C, 1)
+    HidPoc.key_event(source_events, KEY_C, 0)
+
+    raise "deferred D arrived before macro ended" if ordered && d_press < i_release
+    mode = ordered ? "pending" : "baseline"
+    puts "ORDER #{mode} (D minus H press: #{d_press - h_press} us, D minus I release: #{d_press - i_release} us)"
+    latency = d_press - sent_d
+    puts "LATENCY #{mode} D send to evdev: #{latency} us"
+    latency
   end
 
   def self.check(source, output, source_events, output_events)
@@ -102,48 +123,27 @@ module HidRemapPoc
 
       [KEY_B, KEY_C].each_with_index do |code, layer|
         bpf.maps.active_layer[0] = layer
-        source_key(source, A)
-        source_key(source, 0)
-        key_event(source_events, code, 1)
-        key_event(source_events, code, 0)
+        HidPoc.source_key(source, A)
+        HidPoc.source_key(source, 0)
+        HidPoc.key_event(source_events, code, 1)
+        HidPoc.key_event(source_events, code, 0)
         puts "PASS layer #{layer}: A produced evdev key #{code}"
       end
 
-      source_key(source, F1)
-      source_key(source, F1)
-      source_key(source, 0)
-      source_key(source, D)
-      source_key(source, 0)
-      play_macro(bpf.maps.events, output)
-
-      h_press = key_event(output_events, KEY_H, 1)
-      key_event(output_events, KEY_H, 0)
-      key_event(output_events, KEY_I, 1)
-      i_release = key_event(output_events, KEY_I, 0)
-      # Reading the subsequent D transition also checks for a leaked F1 transition.
-      d_press = key_event(source_events, KEY_D, 1)
-      key_event(source_events, KEY_D, 0)
-      puts "PASS F1 suppressed; macro emitted H and I press/release"
-
-      order = if d_press < h_press
-        "D before macro"
-      elsif d_press > i_release
-        "D after macro"
-      elsif d_press == h_press || d_press == i_release
-        "timestamp tie at macro boundary"
-      else
-        "D during macro"
-      end
-      puts "ORDER #{order} (D minus H press: #{d_press - h_press} us, D minus I release: #{d_press - i_release} us)"
+      keyboard_output = KeyboardOutput.new(output)
+      baseline = measure(source, keyboard_output, source_events, output_events, bpf, false)
+      ordered = measure(source, keyboard_output, source_events, output_events, bpf, true)
+      puts "LATENCY added for D: #{ordered - baseline} us"
+      puts "PASS F1 suppressed; H/I completed before deferred D"
     end
   end
 end
 
 begin
-  Yuuhi::Device.open(name: "HID remap PoC source", descriptor: HidRemapPoc::SOURCE, bus: 0x03) do |source|
-    Yuuhi::Device.open(name: "HID remap PoC output", descriptor: HidRemapPoc::OUTPUT) do |output|
-      File.open(HidRemapPoc.keyboard_event_path(source.sysfs_path), "rb") do |source_events|
-        File.open(HidRemapPoc.keyboard_event_path(output.sysfs_path), "rb") do |output_events|
+  Yuuhi::Device.open(name: "HID remap PoC source", descriptor: HidPoc::SOURCE, bus: 0x03) do |source|
+    Yuuhi::Device.open(name: "HID remap PoC output", descriptor: HidPoc::OUTPUT) do |output|
+      File.open(HidPoc.event_path(source.sysfs_path, HidRemapPoc::KEY_H), "rb") do |source_events|
+        File.open(HidPoc.event_path(output.sysfs_path, HidRemapPoc::KEY_H), "rb") do |output_events|
           HidRemapPoc.check(source, output, source_events, output_events)
         end
       end

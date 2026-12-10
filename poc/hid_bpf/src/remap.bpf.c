@@ -1,19 +1,4 @@
-#include <linux/bpf.h>
-#include <linux/hid.h>
-#include <bpf/bpf_helpers.h>
-#include <bpf/bpf_tracing.h>
-
-struct hid_bpf_ctx {
-    __s32 size;
-} __attribute__((preserve_access_index));
-
-struct hid_bpf_ops {
-    int hid_id;
-    int (*hid_device_event)(struct hid_bpf_ctx *, enum hid_report_type, __u64);
-};
-
-extern __u8 *hid_bpf_get_data(struct hid_bpf_ctx *ctx, unsigned int offset,
-                             unsigned long size) __ksym;
+#include "hid_bpf.h"
 
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
@@ -35,6 +20,28 @@ struct {
     __type(key, __u32);
     __type(value, __u64);
 } macros SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, __u64);
+} preserve_order SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, __u64);
+} pending SEC(".maps");
+
+/* The resolved usage stays here until its release, including after pending clears. */
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 256);
+    __type(key, __u32);
+    __type(value, __u64);
+} deferred SEC(".maps");
 
 /* One entry per slot in the preceding unmodified input report. */
 struct {
@@ -64,13 +71,23 @@ static __always_inline int contains(const __u8 *keys, __u8 usage, int length)
     return 0;
 }
 
-static __always_inline void emit_macro(__u32 usage, __u32 pressed)
+static __always_inline int emit_edge(__u64 id, __u32 usage, __u32 pressed)
 {
-    const __u64 *id = bpf_map_lookup_elem(&macros, &usage);
-    if (id) {
-        struct macro_event event = { *id, usage, pressed };
-        bpf_ringbuf_output(&events, &event, sizeof(event), 0);
+    struct macro_event event = { id, usage, pressed };
+    return bpf_ringbuf_output(&events, &event, sizeof(event), 0);
+}
+
+static __always_inline void release_key(__u32 usage)
+{
+    __u64 *queued = bpf_map_lookup_elem(&deferred, &usage);
+    if (queued && *queued) {
+        emit_edge(0, *queued, 0);
+        *queued = 0;
+        return;
     }
+    const __u64 *macro = bpf_map_lookup_elem(&macros, &usage);
+    if (macro)
+        emit_edge(*macro, usage, 0);
 }
 
 SEC("struct_ops/hid_device_event")
@@ -106,11 +123,13 @@ int BPF_PROG(remap_input, struct hid_bpf_ctx *hid_ctx, enum hid_report_type type
     __u32 zero = 0;
     const __u64 *selected = bpf_map_lookup_elem(&active_layer, &zero);
     __u32 layer = selected ? *selected & 0xffff : 0;
+    const __u64 *ordering = bpf_map_lookup_elem(&preserve_order, &zero);
+    __u64 *busy = bpf_map_lookup_elem(&pending, &zero);
 
 #pragma unroll
     for (int i = 0; i < 6; i++) {
         if (old[i] && !contains(current, old[i], 6) && !contains(old, old[i], i))
-            emit_macro(old[i], 0);
+            release_key(old[i]);
     }
 
 #pragma unroll
@@ -119,19 +138,27 @@ int BPF_PROG(remap_input, struct hid_bpf_ctx *hid_ctx, enum hid_report_type type
         if (!usage)
             continue;
 
+        int fresh = !contains(old, usage, 6) && !contains(current, usage, i);
         const __u64 *macro = bpf_map_lookup_elem(&macros, &usage);
         if (macro) {
-            if (!contains(old, usage, 6) && !contains(current, usage, i)) {
-                struct macro_event event = { *macro, usage, 1 };
-                bpf_ringbuf_output(&events, &event, sizeof(event), 0);
+            if (fresh) {
+                int begin = ordering && *ordering && busy && !*busy;
+                if (begin)
+                    *busy = 1;
+                if (emit_edge(*macro, usage, 1) && begin)
+                    *busy = 0;
             }
             data[i + 2] = 0;
-        } else {
-            __u32 key = (layer << 16) | usage;
-            const __u64 *mapped = bpf_map_lookup_elem(&layers, &key);
-            if (mapped && *mapped >= 4 && *mapped <= 0xff)
-                data[i + 2] = *mapped;
+            continue;
         }
+
+        __u32 key = (layer << 16) | usage;
+        const __u64 *mapped = bpf_map_lookup_elem(&layers, &key);
+        __u32 output = mapped && *mapped >= 4 && *mapped <= 0xff ? *mapped : usage;
+        __u64 *queued = bpf_map_lookup_elem(&deferred, &usage);
+        if (queued && fresh && busy && *busy && !emit_edge(0, output, 1))
+            *queued = output;
+        data[i + 2] = queued && *queued ? 0 : output;
     }
     return 0;
 }
