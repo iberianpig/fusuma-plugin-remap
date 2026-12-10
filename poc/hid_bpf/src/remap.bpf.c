@@ -35,6 +35,13 @@ struct {
     __type(value, __u64);
 } pending SEC(".maps");
 
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, __u64);
+} completed SEC(".maps");
+
 /* The resolved usage stays here until its release, including after pending clears. */
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -58,6 +65,7 @@ struct {
 
 struct macro_event {
     __u64 id;
+    __u64 sequence;
     __u32 usage;
     __u32 pressed;
 };
@@ -71,23 +79,31 @@ static __always_inline int contains(const __u8 *keys, __u8 usage, int length)
     return 0;
 }
 
-static __always_inline int emit_edge(__u64 id, __u32 usage, __u32 pressed)
+static __always_inline int emit_edge(__u64 *pending_sequence, __u64 id, __u32 usage, __u32 pressed)
 {
-    struct macro_event event = { id, usage, pressed };
-    return bpf_ringbuf_output(&events, &event, sizeof(event), 0);
+    struct macro_event *event = bpf_ringbuf_reserve(&events, sizeof(*event), 0);
+    if (!event)
+        return -1;
+
+    event->id = id;
+    event->sequence = ++*pending_sequence;
+    event->usage = usage;
+    event->pressed = pressed;
+    bpf_ringbuf_submit(event, 0);
+    return 0;
 }
 
-static __always_inline void release_key(__u32 usage)
+static __always_inline void release_key(__u64 *pending_sequence, __u32 usage)
 {
     __u64 *queued = bpf_map_lookup_elem(&deferred, &usage);
     if (queued && *queued) {
-        emit_edge(0, *queued, 0);
+        emit_edge(pending_sequence, 0, *queued, 0);
         *queued = 0;
         return;
     }
     const __u64 *macro = bpf_map_lookup_elem(&macros, &usage);
     if (macro)
-        emit_edge(*macro, usage, 0);
+        emit_edge(pending_sequence, *macro, usage, 0);
 }
 
 SEC("struct_ops/hid_device_event")
@@ -124,12 +140,15 @@ int BPF_PROG(remap_input, struct hid_bpf_ctx *hid_ctx, enum hid_report_type type
     const __u64 *selected = bpf_map_lookup_elem(&active_layer, &zero);
     __u32 layer = selected ? *selected & 0xffff : 0;
     const __u64 *ordering = bpf_map_lookup_elem(&preserve_order, &zero);
-    __u64 *busy = bpf_map_lookup_elem(&pending, &zero);
+    __u64 *pending_sequence = bpf_map_lookup_elem(&pending, &zero);
+    const volatile __u64 *completed_sequence = bpf_map_lookup_elem(&completed, &zero);
+    if (!pending_sequence || !completed_sequence)
+        return 0;
 
 #pragma unroll
     for (int i = 0; i < 6; i++) {
         if (old[i] && !contains(current, old[i], 6) && !contains(old, old[i], i))
-            release_key(old[i]);
+            release_key(pending_sequence, old[i]);
     }
 
 #pragma unroll
@@ -141,13 +160,8 @@ int BPF_PROG(remap_input, struct hid_bpf_ctx *hid_ctx, enum hid_report_type type
         int fresh = !contains(old, usage, 6) && !contains(current, usage, i);
         const __u64 *macro = bpf_map_lookup_elem(&macros, &usage);
         if (macro) {
-            if (fresh) {
-                int begin = ordering && *ordering && busy && !*busy;
-                if (begin)
-                    *busy = 1;
-                if (emit_edge(*macro, usage, 1) && begin)
-                    *busy = 0;
-            }
+            if (fresh)
+                emit_edge(pending_sequence, *macro, usage, 1);
             data[i + 2] = 0;
             continue;
         }
@@ -156,7 +170,9 @@ int BPF_PROG(remap_input, struct hid_bpf_ctx *hid_ctx, enum hid_report_type type
         const __u64 *mapped = bpf_map_lookup_elem(&layers, &key);
         __u32 output = mapped && *mapped >= 4 && *mapped <= 0xff ? *mapped : usage;
         __u64 *queued = bpf_map_lookup_elem(&deferred, &usage);
-        if (queued && fresh && busy && *busy && !emit_edge(0, output, 1))
+        if (queued && fresh && ordering && *ordering &&
+            *pending_sequence != *completed_sequence &&
+            !emit_edge(pending_sequence, 0, output, 1))
             *queued = output;
         data[i + 2] = queued && *queued ? 0 : output;
     }

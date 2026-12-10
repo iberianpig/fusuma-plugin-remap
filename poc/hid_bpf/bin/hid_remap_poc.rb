@@ -48,30 +48,36 @@ module HidRemapPoc
     end
   end
 
-  def self.play_macro(events, output, ordered)
+  def self.play_macro(bpf, output, ordered)
+    events = bpf.maps.events
+    completed = bpf.maps.completed
     expected = [[1, F1, 1], [1, F1, 0]]
     expected << [0, D, 1] if ordered
     seen = 0
     while seen < expected.size
       count = events.poll(timeout_ms: 1000) do |bytes|
-        edge = bytes.unpack("Q<L<L<")
-        unless bytes.bytesize == 16 && expected[seen] == edge
+        id, sequence, usage, pressed = bytes.unpack("Q<Q<L<L<")
+        edge = [id, usage, pressed]
+        unless bytes.bytesize == 24 && expected[seen] == edge
           raise "unexpected macro or deferred edge #{edge.inspect}"
         end
         replay(output, edge)
+        completed[0] = sequence
         seen += 1
       end
       raise "timed out waiting for macro or deferred edge #{seen}" if count == 0
     end
   end
 
-  def self.release_deferred(events, output)
-    count = events.poll(timeout_ms: 1000) do |bytes|
-      edge = bytes.unpack("Q<L<L<")
-      unless bytes.bytesize == 16 && edge == [0, D, 0]
+  def self.release_deferred(bpf, output)
+    count = bpf.maps.events.poll(timeout_ms: 1000) do |bytes|
+      id, sequence, usage, pressed = bytes.unpack("Q<Q<L<L<")
+      edge = [id, usage, pressed]
+      unless bytes.bytesize == 24 && edge == [0, D, 0]
         raise "unexpected deferred release"
       end
       replay(output, edge)
+      bpf.maps.completed[0] = sequence
     end
     raise "expected one deferred release, got #{count}" unless count == 1
   end
@@ -83,14 +89,11 @@ module HidRemapPoc
     HidPoc.source_key(source, 0)
     sent_d = Process.clock_gettime(Process::CLOCK_REALTIME, :microsecond)
     HidPoc.source_key(source, D)
-    play_macro(bpf.maps.events, output, ordered)
-
-    if ordered
-      raise "macro did not set pending" unless bpf.maps.pending[0] == 1
-      bpf.maps.pending[0] = 0
-    end
+    raise "macro did not set pending" if ordered && bpf.maps.pending[0] == bpf.maps.completed[0]
+    play_macro(bpf, output, ordered)
+    raise "queued edges remain pending" unless bpf.maps.pending[0] == bpf.maps.completed[0]
     HidPoc.source_key(source, 0)
-    release_deferred(bpf.maps.events, output) if ordered
+    release_deferred(bpf, output) if ordered
 
     h_press = HidPoc.key_event(output_events, KEY_H, 1)
     HidPoc.key_event(output_events, KEY_H, 0)

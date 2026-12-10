@@ -36,12 +36,15 @@ ordering disabled for the baseline and enabled for the second trial.
 During a macro, new ordinary key presses go through the ring buffer.
 The helper emits the macro and deferred edges in that order. Their
 releases stay on the output device even after the helper clears pending.
+Pending lasts until the helper acknowledges the latest sequence after
+emission. BPF owns the sequence counter and the helper owns the
+acknowledgment, so the helper cannot overwrite a new pending edge.
 The evdev check asserts that D follows I's release and reports D's
 send-to-evdev time in both trials and the difference.
 
-The sequenced test sends D before the helper drains the ring and clears
-pending. Handling the handoff under concurrent input, ring overflow, and
-modifier routing requires further work for a remap daemon.
+The sequenced test sends D before the helper drains the ring. Ring
+overflow, modifier routing, and concurrent HID callbacks on one device
+are outside the PoC.
 
 Clang 18 compiled the BPF object. `melocore gen` and `spin build` passed
 with libbpf 1.5.0 in the development container. The container has no
