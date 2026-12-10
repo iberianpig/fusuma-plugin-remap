@@ -24,6 +24,7 @@ git -C /tmp/hid-remap-melocore checkout 7653be46d582f41e82708bfaae725a013719f95b
 make generate MELOCORE=/tmp/hid-remap-melocore/build/bin/melocore
 spin build
 sudo ./build/bin/hid_remap_poc
+sudo ./build/bin/hhkb_drift_poc
 ```
 
 ## Results
@@ -41,3 +42,21 @@ with libbpf 1.5.0 in the development container. The container has no
 Both layers and the F1 macro passed on Linux `7.0.0-1020-azure` with
 libbpf 1.6.3. D reached evdev 80 microseconds before the macro's H press
 in that run. See the [Actions log](https://github.com/iberianpig/fusuma-plugin-remap/actions/runs/48357426196).
+
+## HHKB Studio drift
+
+The drift check uses equivalent USB and Bluetooth descriptors for the
+report formats documented in the thumbsense parsers. The deadzone is one
+count on each axis in this test. When both axes are inside the deadzone and
+no buttons are down, the filter zeroes X and Y. Wheel, pan, button reports,
+and Bluetooth keyboard reports keep their data.
+
+The check reads hidraw because thumbsense reads those reports. A neutral
+mouse report still reaches hidraw after filtering. In thumbsense, decode
+the five-byte mouse payload after removing the Bluetooth report ID where
+applicable. If all five fields are zero, ignore that report and keep the
+existing touch timeout deadline. Movement, button and scroll reports can
+use the existing touch logic.
+
+[USB parser](https://github.com/iberianpig/fusuma-plugin-thumbsense/blob/main/lib/fusuma/plugin/inputs/hidraw/hhkb_usb_parser.rb)
+and [Bluetooth parser](https://github.com/iberianpig/fusuma-plugin-thumbsense/blob/main/lib/fusuma/plugin/inputs/hidraw/hhkb_bluetooth_parser.rb).

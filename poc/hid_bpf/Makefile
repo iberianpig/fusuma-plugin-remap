@@ -1,12 +1,12 @@
 CLANG ?= clang
 MULTIARCH ?= $(shell $(CC) -print-multiarch)
 MELOCORE ?= melocore
-OBJECT = build/remap.bpf.o
+OBJECTS = build/remap.bpf.o build/hhkb_drift.bpf.o
 
 .PHONY: generate
-generate: $(OBJECT)
-	"$(MELOCORE)" gen $(OBJECT) --out .
+generate: $(OBJECTS)
+	@for object in $(OBJECTS); do "$(MELOCORE)" gen "$$object" --out . || exit; done
 
-$(OBJECT): src/remap.bpf.c
+build/%.bpf.o: src/%.bpf.c src/hid_bpf.h
 	mkdir -p build
 	$(CLANG) $(CPPFLAGS) -O2 -g -fdebug-compilation-dir=. -target bpfel $(if $(MULTIARCH),-I/usr/include/$(MULTIARCH)) -c $< -o $@
