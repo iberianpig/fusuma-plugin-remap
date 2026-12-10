@@ -1,7 +1,7 @@
 CLANG ?= clang
 MULTIARCH ?= $(shell $(CC) -print-multiarch)
 MELOCORE ?= melocore
-OBJECTS = build/remap.bpf.o build/hhkb_drift.bpf.o
+OBJECTS = build/remap.bpf.o build/hhkb_drift.bpf.o build/touchpad.bpf.o build/touch_keys.bpf.o
 
 .PHONY: generate
 generate: $(OBJECTS)

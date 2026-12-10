@@ -25,6 +25,7 @@ make generate MELOCORE=/tmp/hid-remap-melocore/build/bin/melocore
 spin build
 sudo ./build/bin/hid_remap_poc
 sudo ./build/bin/hhkb_drift_poc
+sudo ./build/bin/touch_relay_poc
 ```
 
 ## Results
@@ -60,3 +61,17 @@ use the existing touch logic.
 
 [USB parser](https://github.com/iberianpig/fusuma-plugin-thumbsense/blob/main/lib/fusuma/plugin/inputs/hidraw/hhkb_usb_parser.rb)
 and [Bluetooth parser](https://github.com/iberianpig/fusuma-plugin-thumbsense/blob/main/lib/fusuma/plugin/inputs/hidraw/hhkb_bluetooth_parser.rb).
+
+## Touchpad relay
+
+The touchpad and keyboard have separate BPF objects. The touchpad object
+uses tip switches and a contact count from an emulated two-contact
+descriptor. It forwards touch transitions and leaves the HID report intact.
+Ruby relays each transition to the keyboard's `touch_state`. With touch
+active, the keyboard object sends J press and release edges to the helper,
+which emits BTN_LEFT through the separate output device. The release
+follows the route chosen on press, even if touch ends first.
+
+The check reads BTN_LEFT from evdev and verifies that the next J reaches
+the source keyboard after touch ends. The reported relay time runs from
+the BPF edge timestamp through completion of the keyboard map update.
