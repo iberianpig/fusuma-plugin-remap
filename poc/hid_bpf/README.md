@@ -62,12 +62,12 @@ on each axis in this test. When both axes are inside the deadzone and
 no buttons are down, the filter zeroes X and Y. Wheel, pan, button reports,
 and Bluetooth keyboard reports keep their data.
 
-The check reads hidraw because thumbsense reads those reports. A neutral
-mouse report still reaches hidraw after filtering. In thumbsense, decode
-the five-byte mouse payload after removing the Bluetooth report ID where
-applicable. If all five fields are zero, ignore that report and keep the
-existing touch timeout deadline. Movement, button and scroll reports can
-use the existing touch logic.
+Zeroing X and Y suppresses cursor creep. The report still reaches hidraw,
+so thumbsense can still register a touch when the stick sends an
+untouched report. A finger resting on the stick also produces valid
+zero-movement reports that thumbsense uses to detect touch. The filter
+preserves these reports. Distinguishing genuine touch from untouched
+reports requires evidence beyond the X and Y values used by this filter.
 
 [USB parser](https://github.com/iberianpig/fusuma-plugin-thumbsense/blob/main/lib/fusuma/plugin/inputs/hidraw/hhkb_usb_parser.rb)
 and [Bluetooth parser](https://github.com/iberianpig/fusuma-plugin-thumbsense/blob/main/lib/fusuma/plugin/inputs/hidraw/hhkb_bluetooth_parser.rb).
